@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -47,6 +48,10 @@ namespace AdminWPF
             // Először töröljük az összes adatot, hogy biztosan ne legyen beégetett adat
             adatokKezelo.adatok.Clear();
             adatokKezelo.asztalKapacitasok.Clear();
+            adatokKezelo.asztalIds.Clear();
+            adatokKezelo.idopontIds.Clear();
+            adatokKezelo.foglalasok.Clear();
+            adatokKezelo.toroltFoglalasIds.Clear();
             
             try
             {
@@ -143,6 +148,9 @@ namespace AdminWPF
                 // Hiba esetén töröljük az összes adatot
                 adatokKezelo.adatok.Clear();
                 adatokKezelo.asztalKapacitasok.Clear();
+                adatokKezelo.asztalIds.Clear();
+                adatokKezelo.idopontIds.Clear();
+                adatokKezelo.foglalasok.Clear();
                 
                 // Hiba esetén NEM töltünk be semmilyen adatot
                 string hibaUzenet = "API hiba: " + ex.Message;
@@ -308,7 +316,78 @@ namespace AdminWPF
         // ============================================
         private void DataGrid1_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
-            // TODO: Implementálás - cella kattintás kezelése
+            if (dataGrid1.CurrentCell == null)
+                return;
+
+            var cella = dataGrid1.CurrentCell;
+            int oszlopIndex = cella.Column.DisplayIndex;
+            int sorIndex = dataGrid1.SelectedIndex;
+
+            if (sorIndex < 0 || sorIndex >= adatokKezelo.adatok.Count)
+                return;
+
+            if (oszlopIndex < 0 || oszlopIndex >= adatokKezelo.asztalIds.Count)
+                return;
+
+            var sorAdat = adatokKezelo.adatok[sorIndex];
+            
+            // Csak foglalt cellát lehet törölni (piros = false)
+            if (sorAdat.asztal[oszlopIndex] == true)
+            {
+                // Szabad cella - nincs mit törölni
+                return;
+            }
+
+            // Foglalt cella - töröljük a foglalást
+            int asztalId = adatokKezelo.asztalIds[oszlopIndex];
+            string idopontString = sorAdat.ido;
+
+            // Keresünk a foglalások között
+            // Az idopontString formátuma: "HH:mm-HH:mm" (pl. "9:00-10:00")
+            // A foglalás dátum/időpontja tartalmazza a teljes dátumot és időt
+            var torlendoFoglalas = adatokKezelo.foglalasok.FirstOrDefault(f =>
+            {
+                if (f.AsztalId != asztalId)
+                    return false;
+
+                // Időpont ellenőrzés - az idopontString első része (pl. "9:00")
+                string idopontKezdete = idopontString.Split('-')[0];
+                string foglalasIdo = f.FoglalasDatum.ToString("HH:mm");
+                
+                // Ellenőrizzük, hogy a foglalás időpontja egyezik-e
+                return foglalasIdo == idopontKezdete;
+            });
+
+            if (torlendoFoglalas != null)
+            {
+                // Megerősítés
+                var megerosites = MessageBox.Show(
+                    $"Biztosan törölni szeretnéd ezt a foglalást?\n\n" +
+                    $"Asztal: {comboBoxAsztalTorlendo.Items[oszlopIndex]}\n" +
+                    $"Időpont: {idopontString}",
+                    "Foglalás törlése",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (megerosites == MessageBoxResult.Yes)
+                {
+                    // Hozzáadjuk a törlendő foglalások listájához
+                    adatokKezelo.toroltFoglalasIds.Add(torlendoFoglalas.Id);
+                    
+                    // Töröljük a foglalást a listából
+                    adatokKezelo.foglalasok.Remove(torlendoFoglalas);
+                    
+                    // Frissítjük a cellát szabadra
+                    sorAdat.asztal[oszlopIndex] = true;
+                    
+                    // Frissítjük a grid-et
+                    GridFrissitese();
+                    
+                    // Jelöljük, hogy van mentetlen változás
+                    vanMentetlenValtozas = true;
+                    UpdateStatus("⚠️ Mentetlen változások vannak", Colors.Orange);
+                }
+            }
         }
 
         private void DataGrid1_LoadingRow(object sender, DataGridRowEventArgs e)
@@ -346,7 +425,15 @@ namespace AdminWPF
         // ============================================
         private async void BtnAsztalHozzaad_Click(object sender, RoutedEventArgs e)
         {
-            // TODO: Implementálás
+            UjAsztalAblak ablak = new UjAsztalAblak();
+            ablak.Owner = this;
+            
+            if (ablak.ShowDialog() == true && ablak.Sikeres)
+            {
+                // Sikeres hozzáadás után frissítjük az adatokat
+                await AdatokBetolteseAPIbol();
+                MessageBox.Show("Asztal sikeresen hozzáadva!", "Siker", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
         }
 
         // ============================================
@@ -354,7 +441,51 @@ namespace AdminWPF
         // ============================================
         private async void BtnAsztalTorol_Click(object sender, RoutedEventArgs e)
         {
-            // TODO: Implementálás
+            if (comboBoxAsztalTorlendo.SelectedItem == null)
+            {
+                MessageBox.Show("Kérlek válassz ki egy asztalt a törléshez!", "Nincs kiválasztva", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            int kivalasztottIndex = comboBoxAsztalTorlendo.SelectedIndex;
+            
+            if (kivalasztottIndex < 0 || kivalasztottIndex >= adatokKezelo.asztalIds.Count)
+            {
+                MessageBox.Show("Hibás asztal kiválasztás!", "Hiba", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            // Megerősítés
+            var megerosites = MessageBox.Show(
+                "Biztosan törölni szeretnéd ezt az asztalt?\n\n" + comboBoxAsztalTorlendo.SelectedItem.ToString(),
+                "Asztal törlése",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (megerosites != MessageBoxResult.Yes)
+                return;
+
+            try
+            {
+                int asztalId = adatokKezelo.asztalIds[kivalasztottIndex];
+                var apiService = new Services.ApiService();
+                bool sikeres = await apiService.DeleteAsztalAsync(asztalId);
+
+                if (sikeres)
+                {
+                    // Sikeres törlés után frissítjük az adatokat
+                    await AdatokBetolteseAPIbol();
+                    MessageBox.Show("Asztal sikeresen törölve!", "Siker", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else
+                {
+                    MessageBox.Show("Hiba történt az asztal törlésekor!", "Hiba", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Hiba történt: " + ex.Message, "Hiba", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         // ============================================
@@ -362,7 +493,15 @@ namespace AdminWPF
         // ============================================
         private async void BtnIdopontHozzaad_Click(object sender, RoutedEventArgs e)
         {
-            // TODO: Implementálás
+            UjIdopontAblak ablak = new UjIdopontAblak();
+            ablak.Owner = this;
+            
+            if (ablak.ShowDialog() == true && ablak.Sikeres)
+            {
+                // Sikeres hozzáadás után frissítjük az adatokat
+                await AdatokBetolteseAPIbol();
+                MessageBox.Show("Időpont sikeresen hozzáadva!", "Siker", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
         }
 
         // ============================================
@@ -370,7 +509,51 @@ namespace AdminWPF
         // ============================================
         private async void BtnIdopontTorol_Click(object sender, RoutedEventArgs e)
         {
-            // TODO: Implementálás
+            if (comboBoxIdopontTorlendo.SelectedItem == null)
+            {
+                MessageBox.Show("Kérlek válassz ki egy időpontot a törléshez!", "Nincs kiválasztva", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            int kivalasztottIndex = comboBoxIdopontTorlendo.SelectedIndex;
+            
+            if (kivalasztottIndex < 0 || kivalasztottIndex >= adatokKezelo.idopontIds.Count)
+            {
+                MessageBox.Show("Hibás időpont kiválasztás!", "Hiba", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            // Megerősítés
+            var megerosites = MessageBox.Show(
+                "Biztosan törölni szeretnéd ezt az időpontot?\n\n" + comboBoxIdopontTorlendo.SelectedItem.ToString(),
+                "Időpont törlése",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (megerosites != MessageBoxResult.Yes)
+                return;
+
+            try
+            {
+                int idopontId = adatokKezelo.idopontIds[kivalasztottIndex];
+                var apiService = new Services.ApiService();
+                bool sikeres = await apiService.DeleteIdopontAsync(idopontId);
+
+                if (sikeres)
+                {
+                    // Sikeres törlés után frissítjük az adatokat
+                    await AdatokBetolteseAPIbol();
+                    MessageBox.Show("Időpont sikeresen törölve!", "Siker", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else
+                {
+                    MessageBox.Show("Hiba történt az időpont törlésekor!", "Hiba", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Hiba történt: " + ex.Message, "Hiba", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         // ============================================
@@ -378,7 +561,56 @@ namespace AdminWPF
         // ============================================
         private async void BtnMentes_Click(object sender, RoutedEventArgs e)
         {
-            // TODO: Implementálás
+            if (!vanMentetlenValtozas)
+            {
+                MessageBox.Show("Nincs mentendő változás!", "Információ", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            try
+            {
+                UpdateStatus("⏳ Mentés folyamatban...", Colors.Orange);
+                
+                var apiService = new Services.ApiService();
+                int toroltFoglalasok = 0;
+                int hibaSzamlalo = 0;
+
+                // Töröljük az API-ból a törölt foglalásokat
+                foreach (int foglalasId in adatokKezelo.toroltFoglalasIds)
+                {
+                    bool sikeres = await apiService.DeleteFoglalasAsync(foglalasId);
+                    if (sikeres)
+                    {
+                        toroltFoglalasok++;
+                    }
+                    else
+                    {
+                        hibaSzamlalo++;
+                    }
+                }
+
+                // Töröljük a törölt foglalások listáját
+                adatokKezelo.toroltFoglalasIds.Clear();
+
+                // Frissítjük az adatokat
+                await AdatokBetolteseAPIbol();
+                
+                vanMentetlenValtozas = false;
+                
+                string uzenet = $"Mentés sikeres!\n\nTörölt foglalások: {toroltFoglalasok}";
+                if (hibaSzamlalo > 0)
+                {
+                    uzenet += $"\nHibák száma: {hibaSzamlalo}";
+                }
+                
+                UpdateStatus("✅ Mentés sikeres", Colors.LightGreen);
+                MessageBox.Show(uzenet, "Mentés", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                UpdateStatus("❌ Mentés hiba", Colors.Red);
+                MessageBox.Show("Hiba történt a mentés során: " + ex.Message, "Hiba", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         private async void BtnFrissites_Click(object sender, RoutedEventArgs e)

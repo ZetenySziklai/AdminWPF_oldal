@@ -14,7 +14,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("AdminWPF")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+fe686be7f424370756a3db081c6500fd5d727319")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+1e564307b0881123d144cd1eaee4bdcba3c52ee4")]
 [assembly: System.Reflection.AssemblyProductAttribute("AdminWPF")]
 [assembly: System.Reflection.AssemblyTitleAttribute("AdminWPF")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

@@ -15,6 +15,14 @@ namespace AdminWPF
         public List<AdatokFeldolgozasa> adatok = new List<AdatokFeldolgozasa>();
         // Asztal kapacitások tárolása (asztal index -> kapacitás)
         public List<int> asztalKapacitasok = new List<int>();
+        // Asztal ID-k tárolása (asztal index -> asztal ID)
+        public List<int> asztalIds = new List<int>();
+        // Időpont ID-k tárolása (időpont index -> időpont ID)
+        public List<int> idopontIds = new List<int>();
+        // Foglalások tárolása (cella kattintáshoz és mentéshez)
+        public List<FoglalasDto> foglalasok = new List<FoglalasDto>();
+        // Törölt foglalások ID-i (mentéskor törlődnek az API-ból)
+        public List<int> toroltFoglalasIds = new List<int>();
         
         // API szolgáltatás a Backend kommunikációhoz
         private readonly ApiService _apiService;
@@ -26,6 +34,10 @@ namespace AdminWPF
         {
             adatok = new List<AdatokFeldolgozasa>();
             asztalKapacitasok = new List<int>();
+            asztalIds = new List<int>();
+            idopontIds = new List<int>();
+            foglalasok = new List<FoglalasDto>();
+            toroltFoglalasIds = new List<int>();
             _apiService = new ApiService(); // Alapértelmezett: http://localhost:8000/api
         }
 
@@ -36,6 +48,10 @@ namespace AdminWPF
         {
             adatok = new List<AdatokFeldolgozasa>();
             asztalKapacitasok = new List<int>();
+            asztalIds = new List<int>();
+            idopontIds = new List<int>();
+            foglalasok = new List<FoglalasDto>();
+            toroltFoglalasIds = new List<int>();
             _apiService = new ApiService(apiBaseUrl);
         }
 
@@ -50,14 +66,16 @@ namespace AdminWPF
             {
                 var asztalok = await _apiService.GetAsztalokAsync();
                 
-                // Kapacitások frissítése az API adatokból
+                // Kapacitások és ID-k frissítése az API adatokból
                 asztalKapacitasok.Clear();
+                asztalIds.Clear();
                 
                 if (asztalok != null && asztalok.Count > 0)
                 {
                     foreach (var asztal in asztalok)
                     {
                         asztalKapacitasok.Add(asztal.HelyekSzama);
+                        asztalIds.Add(asztal.Id);
                     }
 
                     // Időpontok frissítése - minden időponthoz frissítjük az asztalok számát
@@ -106,6 +124,7 @@ namespace AdminWPF
                 
                 // Időpontok frissítése az API adatokból
                 adatok.Clear();
+                idopontIds.Clear();
                 
                 if (idopontok != null && idopontok.Count > 0)
                 {
@@ -132,6 +151,7 @@ namespace AdminWPF
                         }
                         
                         adatok.Add(ujIdopont);
+                        idopontIds.Add(idopontDto.IdopontId);
                     }
 
                     return MuveletEredmeny.Siker("Sikeresen lekértünk " + adatok.Count + " időpontot az API-ból", idopontok);
@@ -158,7 +178,8 @@ namespace AdminWPF
         {
             try
             {
-                var foglalasok = await _apiService.GetFoglalasokByDatumAsync(datum);
+                var foglalasokLista = await _apiService.GetFoglalasokByDatumAsync(datum);
+                foglalasok = foglalasokLista ?? new List<FoglalasDto>();
                 
                 return MuveletEredmeny.Siker($"Sikeresen lekértünk {foglalasok.Count} foglalást az API-ból", foglalasok);
             }
@@ -172,7 +193,7 @@ namespace AdminWPF
         /// <summary>
         /// Frissíti az elérhetőségeket a foglalások alapján
         /// </summary>
-        public void FrissitElerhetosegekFoglalasokAlapjan(List<FoglalasDto> foglalasok)
+        public void FrissitElerhetosegekFoglalasokAlapjan(List<FoglalasDto> foglalasokLista)
         {
             // Minden időpontot elérhető-ra állítunk alapból
             foreach (var idopont in adatok)
@@ -184,22 +205,46 @@ namespace AdminWPF
             }
 
             // Foglalások alapján beállítjuk a foglalt asztalokat
-            foreach (var foglalas in foglalasok)
+            foreach (var foglalas in foglalasokLista)
             {
-                int asztalIndex = foglalas.AsztalId - 1; // Az ID 1-től kezdődik, az index 0-tól
+                // Keresünk az asztalIds listában az asztal ID-ja alapján
+                int asztalIndex = -1;
+                for (int i = 0; i < asztalIds.Count; i++)
+                {
+                    if (asztalIds[i] == foglalas.AsztalId)
+                    {
+                        asztalIndex = i;
+                        break;
+                    }
+                }
                 
                 // Ha van megfelelő asztal, beállítjuk foglaltnak
-                foreach (var idopont in adatok)
+                if (asztalIndex >= 0)
                 {
-                    if (asztalIndex >= 0 && asztalIndex < idopont.asztal.Count)
+                    // Keresünk az időpontok között
+                    DateTime foglalasIdo = foglalas.FoglalasDatum;
+                    for (int i = 0; i < adatok.Count; i++)
                     {
-                        // A foglalás dátumát összehasonlítjuk a mai dátummal
-                        DateTime foglalasDatum = foglalas.FoglalasDatum.Date;
-                        DateTime maiDatum = DateTime.Now.Date;
-                        
-                        if (foglalasDatum == maiDatum)
+                        var idopont = adatok[i];
+                        // Ellenőrizzük, hogy az időpont egyezik-e
+                        if (asztalIndex < idopont.asztal.Count)
                         {
-                            idopont.asztal[asztalIndex] = false;
+                            // A foglalás dátumát összehasonlítjuk a mai dátummal
+                            DateTime foglalasDatum = foglalas.FoglalasDatum.Date;
+                            DateTime maiDatum = DateTime.Now.Date;
+                            
+                            if (foglalasDatum == maiDatum)
+                            {
+                                // Ellenőrizzük, hogy az időpont egyezik-e
+                                // Az idopont.ido formátuma: "HH:mm-HH:mm" (pl. "9:00-10:00")
+                                string foglalasIdoString = foglalasIdo.ToString("HH:mm");
+                                string idopontKezdete = idopont.ido.Split('-')[0];
+                                
+                                if (foglalasIdoString == idopontKezdete)
+                                {
+                                    idopont.asztal[asztalIndex] = false;
+                                }
+                            }
                         }
                     }
                 }

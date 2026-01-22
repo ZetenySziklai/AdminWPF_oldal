@@ -36,7 +36,7 @@ namespace AdminWPF.Services
         {
             try
             {
-                string url = "http://localhost:8000/api";
+                string url = "http://localhost:8000/api/asztalok";
                 var response = await _httpClient.GetAsync(url);
                 
                 if (!response.IsSuccessStatusCode)
