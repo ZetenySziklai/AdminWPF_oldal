@@ -128,6 +128,24 @@
         <!-- Buttons Panel -->
         <Border Grid.Row="1" Background="#F0F0F0" Padding="10">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+
+                <!-- Dátum kiválasztás -->
+                <GroupBox Header="📅 Dátum" 
+                         Style="{StaticResource GroupBoxStyle}"
+                         Width="220" Height="80">
+                    <StackPanel Orientation="Vertical">
+                        <DatePicker x:Name="datePickerDatum"
+                                    SelectedDateChanged="DatePickerDatum_SelectedDateChanged"
+                                    FontFamily="Segoe UI"
+                                    FontSize="10"
+                                    Height="28"/>
+                        <Label Content="Formátum: ÉÉÉÉ-HH-NN"
+                               FontFamily="Segoe UI"
+                               FontSize="9"
+                               Foreground="#555"
+                               Margin="0,4,0,0"/>
+                    </StackPanel>
+                </GroupBox>
                 
                 <!-- Asztal Kezelés Group -->
                 <GroupBox Header="🪑 Asztal kezelés" 

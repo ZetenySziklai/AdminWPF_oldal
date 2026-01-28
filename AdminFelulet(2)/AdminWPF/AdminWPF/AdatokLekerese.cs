@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using AdminWPF.Models;
 using AdminWPF.Services;
 
@@ -193,7 +192,7 @@ namespace AdminWPF
         /// <summary>
         /// Frissíti az elérhetőségeket a foglalások alapján
         /// </summary>
-        public void FrissitElerhetosegekFoglalasokAlapjan(List<FoglalasDto> foglalasokLista)
+        public void FrissitElerhetosegekFoglalasokAlapjan(List<FoglalasDto> foglalasokLista, DateTime kivalasztottDatum)
         {
             // Minden időpontot elérhető-ra állítunk alapból
             foreach (var idopont in adatok)
@@ -229,11 +228,11 @@ namespace AdminWPF
                         // Ellenőrizzük, hogy az időpont egyezik-e
                         if (asztalIndex < idopont.asztal.Count)
                         {
-                            // A foglalás dátumát összehasonlítjuk a mai dátummal
+                            // A foglalás dátumát összehasonlítjuk a kiválasztott dátummal
                             DateTime foglalasDatum = foglalas.FoglalasDatum.Date;
-                            DateTime maiDatum = DateTime.Now.Date;
+                            DateTime keresettDatum = kivalasztottDatum.Date;
                             
-                            if (foglalasDatum == maiDatum)
+                            if (foglalasDatum == keresettDatum)
                             {
                                 // Ellenőrizzük, hogy az időpont egyezik-e
                                 // Az idopont.ido formátuma: "HH:mm-HH:mm" (pl. "9:00-10:00")

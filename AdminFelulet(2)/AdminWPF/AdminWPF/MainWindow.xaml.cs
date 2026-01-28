@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AdminWPF.Models;
@@ -22,6 +21,12 @@ namespace AdminWPF
         // Ez jelzi, hogy van-e mentetlen változás
         private bool vanMentetlenValtozas = false;
 
+        // Kiválasztott dátum (foglalások ehhez a naphoz töltődnek)
+        private DateTime _kivalasztottDatum = DateTime.Today;
+
+        // Új (létrehozandó) foglalások mentésre
+        private readonly List<FoglalasDto> _ujFoglalasok = new List<FoglalasDto>();
+
         // Konstruktor - itt inicializáljuk az adatkezelőt
         public MainWindow()
         {
@@ -33,6 +38,7 @@ namespace AdminWPF
         // Window betöltésekor automatikusan betöltjük az adatokat az API-ból
         private async void Window_Loaded(object sender, RoutedEventArgs e)
         {
+            datePickerDatum.SelectedDate = _kivalasztottDatum;
             await AdatokBetolteseAPIbol();
         }
 
@@ -131,15 +137,15 @@ namespace AdminWPF
                 }
 
                 // 3. LÉPÉS: Foglalások lekérése (mai napra)
-                string maiDatum = DateTime.Now.ToString("yyyy-MM-dd");
-                var foglalasEredmeny = await adatokKezelo.FoglalasokLekereseAPIbol(maiDatum);
+                string keresettDatum = _kivalasztottDatum.ToString("yyyy-MM-dd");
+                var foglalasEredmeny = await adatokKezelo.FoglalasokLekereseAPIbol(keresettDatum);
                 
                 if (foglalasEredmeny.Sikeres)
                 {
                     List<FoglalasDto> foglalasok = (List<FoglalasDto>)foglalasEredmeny.Eredmeny;
                     if (foglalasok != null && foglalasok.Count > 0)
                     {
-                        adatokKezelo.FrissitElerhetosegekFoglalasokAlapjan(foglalasok);
+                        adatokKezelo.FrissitElerhetosegekFoglalasokAlapjan(foglalasok, _kivalasztottDatum);
                     }
                 }
             }
@@ -196,6 +202,33 @@ namespace AdminWPF
             GridFrissitese();
             ComboBoxokFrissitese();
             vanMentetlenValtozas = false;
+            _ujFoglalasok.Clear();
+        }
+
+        private async void DatePickerDatum_SelectedDateChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (datePickerDatum.SelectedDate == null)
+                return;
+
+            if (vanMentetlenValtozas)
+            {
+                var megerosites = MessageBox.Show(
+                    "Mentetlen változásaid vannak!\n\nBiztosan dátumot váltasz?\nA változásaid elvesznek!",
+                    "Figyelmeztetés",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+
+                if (megerosites != MessageBoxResult.Yes)
+                {
+                    datePickerDatum.SelectedDateChanged -= DatePickerDatum_SelectedDateChanged;
+                    datePickerDatum.SelectedDate = _kivalasztottDatum;
+                    datePickerDatum.SelectedDateChanged += DatePickerDatum_SelectedDateChanged;
+                    return;
+                }
+            }
+
+            _kivalasztottDatum = datePickerDatum.SelectedDate.Value.Date;
+            await AdatokBetolteseAPIbol();
         }
 
         /// <summary>
@@ -330,52 +363,49 @@ namespace AdminWPF
                 return;
 
             var sorAdat = adatokKezelo.adatok[sorIndex];
-            
-            // Csak foglalt cellát lehet törölni (piros = false)
-            if (sorAdat.asztal[oszlopIndex] == true)
-            {
-                // Szabad cella - nincs mit törölni
-                return;
-            }
 
-            // Foglalt cella - töröljük a foglalást
+            bool jelenlegSzabad = sorAdat.asztal[oszlopIndex];
             int asztalId = adatokKezelo.asztalIds[oszlopIndex];
             string idopontString = sorAdat.ido;
 
-            // Keresünk a foglalások között
-            // Az idopontString formátuma: "HH:mm-HH:mm" (pl. "9:00-10:00")
-            // A foglalás dátum/időpontja tartalmazza a teljes dátumot és időt
-            var torlendoFoglalas = adatokKezelo.foglalasok.FirstOrDefault(f =>
+            string idopontKezdete = idopontString.Split('-')[0];
+            DateTime cellaDatumIdo;
+            if (!DateTime.TryParseExact(
+                    _kivalasztottDatum.ToString("yyyy-MM-dd") + " " + idopontKezdete,
+                    "yyyy-MM-dd HH:mm",
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.None,
+                    out cellaDatumIdo))
             {
-                if (f.AsztalId != asztalId)
-                    return false;
+                return;
+            }
 
-                // Időpont ellenőrzés - az idopontString első része (pl. "9:00")
-                string idopontKezdete = idopontString.Split('-')[0];
-                string foglalasIdo = f.FoglalasDatum.ToString("HH:mm");
-                
-                // Ellenőrizzük, hogy a foglalás időpontja egyezik-e
-                return foglalasIdo == idopontKezdete;
-            });
+            // Keresünk a foglalások között az adott napra+asztalra+időpontra
+            var letezoFoglalas = adatokKezelo.foglalasok.FirstOrDefault(f =>
+                f.AsztalId == asztalId &&
+                f.FoglalasDatum.Date == _kivalasztottDatum.Date &&
+                f.FoglalasDatum.ToString("HH:mm") == idopontKezdete);
 
-            if (torlendoFoglalas != null)
+            if (!jelenlegSzabad)
             {
                 // Megerősítés
                 var megerosites = MessageBox.Show(
-                    $"Biztosan törölni szeretnéd ezt a foglalást?\n\n" +
+                    $"Biztosan módosítod ezt a cellát?\n\n" +
+                    $"Művelet: FOGLALÁS TÖRLÉSE\n" +
                     $"Asztal: {comboBoxAsztalTorlendo.Items[oszlopIndex]}\n" +
-                    $"Időpont: {idopontString}",
-                    "Foglalás törlése",
+                    $"Időpont: {idopontString}\n" +
+                    $"Dátum: {_kivalasztottDatum:yyyy-MM-dd}",
+                    "Megerősítés",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
 
                 if (megerosites == MessageBoxResult.Yes)
                 {
-                    // Hozzáadjuk a törlendő foglalások listájához
-                    adatokKezelo.toroltFoglalasIds.Add(torlendoFoglalas.Id);
-                    
-                    // Töröljük a foglalást a listából
-                    adatokKezelo.foglalasok.Remove(torlendoFoglalas);
+                    if (letezoFoglalas != null)
+                    {
+                        adatokKezelo.toroltFoglalasIds.Add(letezoFoglalas.Id);
+                        adatokKezelo.foglalasok.Remove(letezoFoglalas);
+                    }
                     
                     // Frissítjük a cellát szabadra
                     sorAdat.asztal[oszlopIndex] = true;
@@ -387,6 +417,40 @@ namespace AdminWPF
                     vanMentetlenValtozas = true;
                     UpdateStatus("⚠️ Mentetlen változások vannak", Colors.Orange);
                 }
+            }
+            else
+            {
+                // Szabad -> foglalt (új foglalás)
+                var megerosites = MessageBox.Show(
+                    $"Biztosan módosítod ezt a cellát?\n\n" +
+                    $"Művelet: FOGLALÁS LÉTREHOZÁSA\n" +
+                    $"Asztal: {comboBoxAsztalTorlendo.Items[oszlopIndex]}\n" +
+                    $"Időpont: {idopontString}\n" +
+                    $"Dátum: {_kivalasztottDatum:yyyy-MM-dd}\n\n" +
+                    $"Megjegyzés: a backendhez kötelező user_id és etkezes_id. Alapból 1-es értékkel küldjük.",
+                    "Megerősítés",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (megerosites != MessageBoxResult.Yes)
+                    return;
+
+                var ujFoglalas = new FoglalasDto
+                {
+                    UserId = 1,
+                    AsztalId = asztalId,
+                    FoglalasDatum = cellaDatumIdo,
+                    EtkezesId = 1,
+                    MegjegyzesId = null
+                };
+
+                _ujFoglalasok.Add(ujFoglalas);
+
+                // előnézetben foglalt
+                sorAdat.asztal[oszlopIndex] = false;
+                GridFrissitese();
+                vanMentetlenValtozas = true;
+                UpdateStatus("⚠️ Mentetlen változások vannak", Colors.Orange);
             }
         }
 
@@ -573,6 +637,7 @@ namespace AdminWPF
                 
                 var apiService = new Services.ApiService();
                 int toroltFoglalasok = 0;
+                int ujFoglalasok = 0;
                 int hibaSzamlalo = 0;
 
                 // Töröljük az API-ból a törölt foglalásokat
@@ -592,12 +657,27 @@ namespace AdminWPF
                 // Töröljük a törölt foglalások listáját
                 adatokKezelo.toroltFoglalasIds.Clear();
 
+                // Létrehozzuk az új foglalásokat
+                foreach (var foglalas in _ujFoglalasok)
+                {
+                    var created = await apiService.CreateFoglalasAsync(foglalas);
+                    if (created != null)
+                    {
+                        ujFoglalasok++;
+                    }
+                    else
+                    {
+                        hibaSzamlalo++;
+                    }
+                }
+                _ujFoglalasok.Clear();
+
                 // Frissítjük az adatokat
                 await AdatokBetolteseAPIbol();
                 
                 vanMentetlenValtozas = false;
                 
-                string uzenet = $"Mentés sikeres!\n\nTörölt foglalások: {toroltFoglalasok}";
+                string uzenet = $"Mentés sikeres!\n\nTörölt foglalások: {toroltFoglalasok}\nÚj foglalások: {ujFoglalasok}";
                 if (hibaSzamlalo > 0)
                 {
                     uzenet += $"\nHibák száma: {hibaSzamlalo}";
